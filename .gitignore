@@ -11,5 +11,12 @@ qrc_*.cpp
 ui_*.h
 *.pro.user
 *.pro.user.*
+.qmake.stash
+object_script.*
 .DS_Store
 Thumbs.db
+*.db
+*.db-journal
+backups/
+boardgames_export.json
+boardgames_export.csv
