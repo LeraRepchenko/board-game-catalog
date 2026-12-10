@@ -15,6 +15,8 @@
 #include <QStandardPaths>
 #include <QStringConverter>
 #include <QTextStream>
+#include <QXmlStreamReader>
+#include <QXmlStreamWriter>
 
 namespace {
 constexpr int kJsonVersion = 1;
@@ -51,6 +53,11 @@ QString CatalogIO::defaultJsonPath()
 QString CatalogIO::defaultCsvPath()
 {
     return QDir(dataDirectory()).filePath(QStringLiteral("boardgames_export.csv"));
+}
+
+QString CatalogIO::defaultXmlPath()
+{
+    return QDir(dataDirectory()).filePath(QStringLiteral("boardgames_export.xml"));
 }
 
 QString CatalogIO::backupDirectory()
@@ -197,6 +204,144 @@ bool CatalogIO::exportCsv(const QString &path, const QList<Game> &games, QString
     return true;
 }
 
+bool CatalogIO::exportXml(const QString &path, const QList<Game> &games, QString *error)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        if (error)
+            *error = QStringLiteral("Не удалось открыть файл: %1").arg(file.errorString());
+        return false;
+    }
+
+    QXmlStreamWriter writer(&file);
+    writer.setAutoFormatting(true);
+    writer.setAutoFormattingIndent(2);
+    writer.writeStartDocument();
+    writer.writeStartElement(QStringLiteral("games"));
+    writer.writeAttribute(QStringLiteral("formatVersion"), QStringLiteral("1"));
+
+    for (const Game &game : games) {
+        writer.writeStartElement(QStringLiteral("game"));
+        writer.writeTextElement(QStringLiteral("title"), game.title);
+        writer.writeTextElement(QStringLiteral("players"), QString::number(game.players));
+        writer.writeTextElement(QStringLiteral("timeMinutes"),
+                                QString::number(game.timeMinutes));
+        writer.writeTextElement(QStringLiteral("difficulty"), game.difficulty);
+        writer.writeTextElement(QStringLiteral("year"), QString::number(game.year));
+        writer.writeTextElement(QStringLiteral("rating"), QString::number(game.rating));
+        writer.writeTextElement(QStringLiteral("description"), game.description);
+        writer.writeEndElement();
+    }
+
+    writer.writeEndElement();
+    writer.writeEndDocument();
+
+    if (writer.hasError()) {
+        if (error)
+            *error = QStringLiteral("Запись XML не завершена");
+        return false;
+    }
+    if (file.error() != QFile::NoError) {
+        if (error)
+            *error = QStringLiteral("Ошибка записи: %1").arg(file.errorString());
+        return false;
+    }
+    return true;
+}
+
+bool CatalogIO::importXml(const QString &path, QList<Game> *games, QString *error)
+{
+    if (!games) {
+        if (error)
+            *error = QStringLiteral("Не передан приёмник данных");
+        return false;
+    }
+
+    QFile file(path);
+    if (!file.exists()) {
+        if (error)
+            *error = QStringLiteral("Файл не найден: %1").arg(path);
+        return false;
+    }
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        if (error)
+            *error = QStringLiteral("Не удалось открыть файл: %1").arg(file.errorString());
+        return false;
+    }
+
+    QXmlStreamReader reader(&file);
+    QList<Game> loaded;
+    bool rootSeen = false;
+
+    while (!reader.atEnd()) {
+        reader.readNext();
+        if (reader.tokenType() != QXmlStreamReader::StartElement)
+            continue;
+
+        if (!rootSeen) {
+            if (reader.name() != QLatin1String("games")) {
+                if (error)
+                    *error = QStringLiteral("Ожидался документ games");
+                return false;
+            }
+            const QString version = reader.attributes()
+                                        .value(QStringLiteral("formatVersion"))
+                                        .toString();
+            if (version != QLatin1String("1")) {
+                if (error)
+                    *error = QStringLiteral("Неподдерживаемая версия формата XML");
+                return false;
+            }
+            rootSeen = true;
+            continue;
+        }
+
+        if (reader.name() != QLatin1String("game"))
+            continue;
+
+        Game game;
+        while (!(reader.tokenType() == QXmlStreamReader::EndElement
+                 && reader.name() == QLatin1String("game"))) {
+            reader.readNext();
+            if (reader.tokenType() != QXmlStreamReader::StartElement)
+                continue;
+            const QString name = reader.name().toString();
+            const QString text = reader.readElementText().trimmed();
+            if (name == QLatin1String("title"))
+                game.title = text;
+            else if (name == QLatin1String("players"))
+                game.players = text.toInt();
+            else if (name == QLatin1String("timeMinutes"))
+                game.timeMinutes = text.toInt();
+            else if (name == QLatin1String("difficulty"))
+                game.difficulty = text;
+            else if (name == QLatin1String("year"))
+                game.year = text.toInt();
+            else if (name == QLatin1String("rating"))
+                game.rating = text.toInt();
+            else if (name == QLatin1String("description"))
+                game.description = text;
+        }
+
+        if (!game.title.isEmpty())
+            loaded.append(game);
+    }
+
+    if (reader.hasError()) {
+        if (error)
+            *error = QStringLiteral("Неверный XML: %1").arg(reader.errorString());
+        return false;
+    }
+    if (!rootSeen) {
+        if (error)
+            *error = QStringLiteral("Документ пуст");
+        return false;
+    }
+
+    *games = loaded;
+    return true;
+}
+
 bool CatalogIO::backupDatabase(const QSqlDatabase &db, QString *backupPath, QString *error)
 {
     if (!db.isOpen()) {
@@ -241,3 +386,4 @@ QString CatalogIO::formatFileInfo(const QString &path)
                 .arg(info.isDir() ? QStringLiteral("каталог") : QStringLiteral("файл"));
     return text;
 }
+

@@ -147,6 +147,9 @@ QList<Game> GameRepository::allGames(QString *error) const
 
 bool GameRepository::addGame(const Game &game, int *newId, QString *error)
 {
+    Q_ASSERT_X(!game.title.trimmed().isEmpty(),
+               "GameRepository::addGame", "пустое название игры");
+
     QSqlQuery query(connection());
     query.prepare(QStringLiteral(
         "INSERT INTO games (title, players, time_minutes, difficulty, year, rating, "

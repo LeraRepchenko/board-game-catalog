@@ -1,6 +1,8 @@
 #ifndef MAINWINDOW_H
 #define MAINWINDOW_H
 
+#include <QHash>
+#include <QHostAddress>
 #include <QList>
 #include <QMainWindow>
 #include <QModelIndex>
@@ -9,6 +11,7 @@
 
 #include "game.h"
 #include "gamerepository.h"
+#include "weatherdata.h"
 
 class QAction;
 class QCloseEvent;
@@ -17,7 +20,9 @@ class QFileSystemModel;
 class QFileSystemWatcher;
 class QLabel;
 class QLineEdit;
+class QListWidget;
 class QListView;
+class QPlainTextEdit;
 class QProgressBar;
 class QPushButton;
 class QSpinBox;
@@ -31,10 +36,13 @@ class QTreeView;
 class QStringListModel;
 class DigitFilter;
 class GameImportWorker;
+class GameShare;
 class HotkeyFilter;
 class NotificationWidget;
+class PlatformServices;
 class SpinnerWidget;
 class StatsWidget;
+class WeatherClient;
 
 class MainWindow : public QMainWindow
 {
@@ -65,6 +73,30 @@ private slots:
     void onFindRequested();
     void onYearBlocked(const QString &reason);
 
+    void onWeatherRequest();
+    void onWeatherFromCache();
+    void onWeatherReceived(const WeatherData &data, bool fromCache);
+    void onWeatherFailed(const QString &message);
+
+    void onShareStart();
+    void onShareStop();
+    void onShareDiscover();
+    void onShareSendText();
+    void onShareSendGame();
+    void onSharePeerFound(const QString &id, const QString &name,
+                          const QHostAddress &address, quint16 port);
+    void onSharePeerLeft(const QString &id, const QString &name);
+    void onShareMessageReceived(const QString &fromName, const QString &text,
+                                const QHostAddress &sender, quint16 senderPort,
+                                const QString &messageId);
+    void onShareDeliveryConfirmed(const QString &messageId);
+    void onShareLog(const QString &line);
+
+    void showPlatformInfo();
+    void hideToTray();
+    void onTrayShow();
+    void onTrayQuit();
+
     void onImportCsv();
     void onImportProgress(int percent);
     void onImportFinished(const QList<Game> &games, int skipped);
@@ -75,6 +107,8 @@ private slots:
     void onExportJson();
     void onImportJson();
     void onExportCsv();
+    void onExportXml();
+    void onImportXml();
     void onBackup();
     void onOpenDataDir();
 
@@ -93,6 +127,8 @@ private:
     void setupDatabase();
     void setupImportThread();
     void setupFileTab();
+    void setupWeatherTab();
+    void setupShareTab();
 
     void reloadGames();
     void applyFilters();
@@ -120,6 +156,7 @@ private:
     QString m_difficultyFilter;
     bool m_dbReady = false;
     bool m_importing = false;
+    bool m_forceQuit = false;
 
     // Форма
     QLineEdit *m_titleEdit = nullptr;
@@ -148,10 +185,44 @@ private:
     QFileSystemWatcher *m_dataWatcher = nullptr;
     QLabel *m_fileInfoLabel = nullptr;
 
+    // Погода (ЛР13).
+    WeatherClient *m_weather = nullptr;
+    QLineEdit *m_weatherCity = nullptr;
+    QPushButton *m_weatherFetchBtn = nullptr;
+    QPushButton *m_weatherCacheBtn = nullptr;
+    QLabel *m_weatherHeadline = nullptr;
+    QLabel *m_weatherDetails = nullptr;
+    QLabel *m_weatherSource = nullptr;
+    QLabel *m_weatherAdvice = nullptr;
+
+    // Обмен по UDP (ЛР12).
+    struct Peer
+    {
+        QString name;
+        QHostAddress address;
+        quint16 port = 0;
+    };
+
+    GameShare *m_share = nullptr;
+    QLineEdit *m_shareNameEdit = nullptr;
+    QSpinBox *m_sharePortSpin = nullptr;
+    QPushButton *m_shareStartBtn = nullptr;
+    QPushButton *m_shareStopBtn = nullptr;
+    QPushButton *m_shareDiscoverBtn = nullptr;
+    QListWidget *m_sharePeers = nullptr;
+    QLineEdit *m_shareTargetEdit = nullptr;
+    QSpinBox *m_shareTargetPort = nullptr;
+    QLineEdit *m_shareMessageEdit = nullptr;
+    QPushButton *m_shareSendTextBtn = nullptr;
+    QPushButton *m_shareSendGameBtn = nullptr;
+    QPlainTextEdit *m_shareLog = nullptr;
+    QHash<QString, Peer> m_peerById;
+
     // Статус и уведомления
     SpinnerWidget *m_spinner = nullptr;
     QProgressBar *m_progress = nullptr;
     NotificationWidget *m_toast = nullptr;
+    PlatformServices *m_services = nullptr;
 
     // Импорт CSV в фоне
     QThread *m_importThread = nullptr;
@@ -170,6 +241,8 @@ private:
     QAction *m_exportJsonAction = nullptr;
     QAction *m_exportCsvAction = nullptr;
     QAction *m_importJsonAction = nullptr;
+    QAction *m_exportXmlAction = nullptr;
+    QAction *m_importXmlAction = nullptr;
     QAction *m_backupAction = nullptr;
     QAction *m_cancelImportAction = nullptr;
     QAction *m_exitAction = nullptr;

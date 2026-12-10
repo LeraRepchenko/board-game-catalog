@@ -1,6 +1,10 @@
 build/
+build-cmake/
+dist/
 debug/
 release/
+CMakeCache.txt
+CMakeFiles/
 *.o
 *.obj
 *.exe
@@ -18,5 +22,9 @@ Thumbs.db
 *.db
 *.db-journal
 backups/
+logs/
+cache/
+*.log
 boardgames_export.json
 boardgames_export.csv
+boardgames_export.xml

@@ -23,7 +23,7 @@
 - **`QListView` + `QStringListModel`:** список игр отделён от данных.
 - **`GameDelegate`:** кастомная отрисовка строк списка (`QStyledItemDelegate`, `QPainter`).
 
-## Что добавлено из ЛР6–ЛР11
+## Что добавлено из ЛР6–ЛР17
 
 | ЛР | Что добавлено в сквозной проект | Основные файлы |
 |----|----------------------------------|----------------|
@@ -33,6 +33,12 @@
 | 9 | Фоновый импорт CSV в `QThread` через `moveToThread()`, прогресс, отмена, `Qt::QueuedConnection` | `gameimportworker.h/.cpp`, `mainwindow.cpp` |
 | 10 | Экспорт/импорт JSON и CSV, атомарная запись `QSaveFile`, резервные копии SQLite, вкладка «Файлы» на `QFileSystemModel`/`QTreeView`, `QFileSystemWatcher` | `catalogio.h/.cpp`, `mainwindow.cpp` |
 | 11 | Хранение каталога в SQLite, слой `GameRepository`, `QSqlTableModel` + `QTableView`, транзакционная пакетная вставка | `gamerepository.h/.cpp`, `game.h`, `mainwindow.cpp` |
+| 12 | UDP-обмен играми: обнаружение соседей, сообщения, подтверждения доставки | `gameshare.h/.cpp`, `shareprotocol.h/.cpp` |
+| 13 | Погода через HTTP + JSON: Open-Meteo, кэш, подсказка по погоде | `weatherclient.h/.cpp`, `weatherdata.h/.cpp` |
+| 14 | Экспорт/импорт XML, сравнение JSON/XML, кэш с меткой времени | `catalogio.h/.cpp`, `weatherclient.cpp` |
+| 15 | Файловый журнал, `QRegularExpressionValidator`, `Q_ASSERT`, логирование действий | `logger.h/.cpp`, `mainwindow.cpp`, `gamerepository.cpp` |
+| 16 | CMake, явные ресурсы, `windeployqt`/`linuxdeployqt`, qmake-резерв | `CMakeLists.txt`, `deploy/` |
+| 17 | Кроссплатформенный трей, уведомления, отчёты о путях и кодировках | `platformservices.h/.cpp` |
 
 ### ЛР6. Кастомная статистика (`QPainter`)
 
@@ -105,47 +111,120 @@
 - После операций в основном списке SQL-модель перечитывается; после сохранения правок в таблице обновляются список, статистика и статус.
 - Модель уничтожается раньше соединения — предупреждения `connection is still in use` при выходе нет.
 
+### ЛР12. UDP-обмен играми (`QUdpSocket`)
+
+- Вкладка **«Сеть»** и класс `GameShare`: два UDP-сокета (обмен и обнаружение), broadcast-поиск соседей, сообщения, подтверждения доставки, таймаут.
+- Протокол `ShareProtocol` — компактный JSON с полями `type`, `id`, `name`, `port`, `msgId`, `text`, `ack`; размер датаграммы ограничен 1400 байт.
+- Кнопка «Отправить игру» формирует текст из выбранной записи: название, игроки, время, сложность, год, оценка, описание.
+- `closeEvent()` останавливает сетевой обмен.
+
+```cpp
+m_share->start(name, quint16(m_sharePortSpin->value()), &error);
+m_share->sendMessage(address, port, text, true, &error);
+```
+
+### ЛР13. Погода через HTTP + JSON
+
+- Вкладка **«Погода»** и классы `WeatherClient`/`WeatherData`.
+- Два запроса: geocoding Open-Meteo (город → координаты), затем forecast (координаты → текущая погода).
+- Ответы разбираются через `QJsonDocument` с проверкой `QJsonParseError` и обязательных полей.
+- Кэш сохраняется в каталог данных; кнопка «Из кэша» работает без сети. По погоде выводится подсказка: короткие лёгкие игры в жару, большая стратегия в холод.
+
+```cpp
+request.setTransferTimeout(15000);
+request.setAttribute(QNetworkRequest::User, tag);
+m_pending = m_manager->get(makeRequest(url, tag));
+```
+
+### ЛР14. XML и кэширование
+
+- `CatalogIO` дополнен `exportXml()`/`importXml()` на `QXmlStreamWriter`/`QXmlStreamReader` с версией формата.
+- JSON, CSV и XML пишутся через `QSaveFile`; импорт пропускает повреждённые записи.
+- Кэш погоды хранит `savedAt`, место и исходный ответ API; формат сравним с JSON по размеру и удобству.
+
+```cpp
+writer.writeStartElement(QStringLiteral("games"));
+writer.writeAttribute(QStringLiteral("formatVersion"), QStringLiteral("1"));
+writer.writeTextElement(QStringLiteral("title"), game.title);
+```
+
+### ЛР15. Отладка и валидация
+
+- `Logger` устанавливает `qInstallMessageHandler()`: файл `logs/app.log` + консоль, уровни, контекст файла/строки, ротация 1 МиБ.
+- Название игры проверяется `QRegularExpressionValidator`; год — `DigitFilter`; отклонённый ввод пишется как `qWarning`.
+- В `GameRepository::addGame()` добавлен `Q_ASSERT_X` на непустое название (Debug).
+- Действия CRUD, импорта, экспорта и сети журналируются через `qInfo`.
+
+```cpp
+Q_ASSERT_X(!game.title.trimmed().isEmpty(),
+           "GameRepository::addGame", "пустое название игры");
+```
+
+### ЛР16. CMake и deploy
+
+- Добавлен `CMakeLists.txt`: `find_package(Qt6 ... Core Gui Widgets Sql Network)`, `qt_add_executable()`, `target_link_libraries()`.
+- qmake-файл сохранён как резервный; оба варианта собирают один и тот же набор исходников.
+- `deploy/deploy_windows.bat` использует `windeployqt --release --compiler-runtime`, `deploy/deploy_linux.sh` — `linuxdeployqt` при наличии.
+- Для журнала задан `QT_MESSAGELOGCONTEXT`.
+
+### ЛР17. Кроссплатформенность
+
+- `PlatformServices` определяет платформу через `Q_OS_WIN`/`Q_OS_MACOS`/`Q_OS_LINUX`.
+- Создаётся `QSystemTrayIcon` с меню «Показать», «Проверочное уведомление», «Выход»; при отсутствии трея уведомления идут в журнал.
+- Отчёт о платформе показывает `QDir`/`QStandardPaths`, различия кодировок и `QKeySequence::NativeText`.
+- Кнопка «Свернуть в трей» доступна в меню «Справка».
+
+```cpp
+if (!QSystemTrayIcon::isSystemTrayAvailable()) {
+    emit logLine(QStringLiteral("Трей недоступен..."));
+    return;
+}
+```
+
 ## Стек технологий
 
-- Qt 6.11.2, MinGW 13.1.0, qmake, C++17.
+- Qt 6.11.2, MinGW 13.1.0, qmake + CMake, C++17.
 - `QMainWindow`, `QMenuBar`, `QToolBar`, `QStatusBar`.
 - `QFormLayout`, `QVBoxLayout`, `QHBoxLayout`, `QSplitter`, `QTabWidget`.
 - `QListView`, `QStringListModel`, `QStyledItemDelegate`.
 - `QPainter`, `QPropertyAnimation`, `QEasingCurve`, `QGraphicsOpacityEffect`.
 - `QThread`, `moveToThread`, `QMutex`, `Qt::QueuedConnection`.
 - `QFile`, `QDir`, `QFileInfo`, `QSaveFile`, `QFileSystemModel`, `QTreeView`, `QFileSystemWatcher`.
+- `QUdpSocket`, `QHostAddress`, `QNetworkInterface`, `QNetworkAccessManager`, `QNetworkReply`.
+- `QJsonDocument`, `QJsonObject`, `QJsonArray`, `QXmlStreamReader`, `QXmlStreamWriter`.
 - `Qt SQL`: `QSQLITE`, `QSqlDatabase`, `QSqlQuery`, `QSqlTableModel`, `QTableView`.
-- `QStandardPaths`, `QJsonDocument`, `QJsonObject`, `QJsonArray`.
+- `QStandardPaths`, `qInstallMessageHandler`, `QSystemTrayIcon`, `QRegularExpressionValidator`.
 
 ## Структура проекта
 
 ```
 BoardGameCatalog/
 ├── .gitignore
+├── CMakeLists.txt              # сборка CMake (ЛР16)
 ├── README.md
-├── BoardGameCatalog.pro
+├── BoardGameCatalog.pro        # сборка qmake
 ├── main.cpp
-├── mainwindow.h
-├── mainwindow.cpp
+├── mainwindow.h/.cpp
 ├── game.h
-├── gamedelegate.h
-├── gamedelegate.cpp
-├── gamerepository.h
-├── gamerepository.cpp
-├── catalogio.h
-├── catalogio.cpp
-├── gameimportworker.h
-├── gameimportworker.cpp
-├── statswidget.h
-├── statswidget.cpp
-├── digitfilter.h
-├── digitfilter.cpp
-├── hotkeyfilter.h
-├── hotkeyfilter.cpp
-├── spinnerwidget.h
-├── spinnerwidget.cpp
-├── notificationwidget.h
-├── notificationwidget.cpp
+├── gamedelegate.h/.cpp
+├── gamerepository.h/.cpp       # SQLite (ЛР11)
+├── catalogio.h/.cpp            # JSON/CSV/XML, backup (ЛР10, ЛР14)
+├── gameimportworker.h/.cpp     # фоновый импорт CSV (ЛР9)
+├── statswidget.h/.cpp          # статистика QPainter (ЛР6)
+├── digitfilter.h/.cpp          # фильтр года (ЛР7)
+├── hotkeyfilter.h/.cpp         # Ctrl+F на qApp (ЛР7)
+├── spinnerwidget.h/.cpp        # спиннер (ЛР8)
+├── notificationwidget.h/.cpp   # уведомления (ЛР8)
+├── logger.h/.cpp               # журнал (ЛР15)
+├── platformservices.h/.cpp     # трей/пути/кодировки (ЛР17)
+├── weatherclient.h/.cpp        # HTTP + кэш (ЛР13)
+├── weatherdata.h/.cpp          # разбор JSON погоды (ЛР13)
+├── shareprotocol.h/.cpp        # протокол UDP (ЛР12)
+├── gameshare.h/.cpp            # обмен играми (ЛР12)
+├── deploy/
+│   ├── deploy_windows.bat
+│   ├── deploy_linux.sh
+│   └── README.md
 └── examples/
     └── sample_games.csv
 ```
@@ -156,16 +235,23 @@ BoardGameCatalog/
 | `mainwindow.*` | главное окно, форма, список, вкладки, горячие клавиши, импорт/экспорт |
 | `gamedelegate.*` | делегат списка игр (ЛР5) |
 | `gamerepository.*` | SQLite: схема, CRUD, пакетная вставка (ЛР11) |
-| `catalogio.*` | JSON/CSV и резервные копии (ЛР10) |
+| `catalogio.*` | JSON/CSV/XML и резервные копии (ЛР10, ЛР14) |
 | `gameimportworker.*` | фоновый парсер CSV (ЛР9) |
 | `statswidget.*` | кастомная статистика `QPainter` (ЛР6) |
 | `digitfilter.*` | фильтр «только цифры» (ЛР7) |
 | `hotkeyfilter.*` | глобальный `Ctrl+F` (ЛР7) |
 | `spinnerwidget.*` | анимированный спиннер (ЛР8) |
 | `notificationwidget.*` | всплывающие уведомления (ЛР8) |
+| `logger.*` | файловый журнал (ЛР15) |
+| `weatherclient.*`, `weatherdata.*` | погода HTTP + JSON (ЛР13) |
+| `shareprotocol.*`, `gameshare.*` | UDP-обмен (ЛР12) |
+| `platformservices.*` | трей, пути, кодировки (ЛР17) |
+| `deploy/` | `windeployqt`/`linuxdeployqt` (ЛР16) |
 | `examples/sample_games.csv` | пример файла для импорта |
 
 ## Сборка и запуск
+
+### qmake (Qt Creator)
 
 1. Открыть `BoardGameCatalog.pro` в Qt Creator.
 2. Выбрать Kit Qt 6.x (проверено на Qt 6.11.2 MinGW 64-bit).
@@ -179,7 +265,27 @@ qmake BoardGameCatalog.pro
 mingw32-make          # Linux/macOS: make; MSVC: nmake
 ```
 
-Требуется модуль Qt SQL (в `.pro`: `QT += core gui widgets sql`). Драйвер `QSQLITE` входит в поставку Qt; при переносе `.exe` на другую машину скопируйте `sqldrivers/qsqlite.dll` или используйте `windeployqt`.
+### CMake
+
+```bash
+cmake -S . -B build-cmake -G Ninja \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_PREFIX_PATH=C:/Qt/6.11.2/mingw_64
+cmake --build build-cmake --parallel
+```
+
+### Дистрибутив
+
+```bat
+deploy\deploy_windows.bat
+```
+
+```bash
+chmod +x deploy/deploy_linux.sh
+./deploy/deploy_linux.sh
+```
+
+В `.pro` подключены `sql` и `network`. Драйвер `QSQLITE` входит в поставку Qt; при переносе `.exe` скопируйте `sqldrivers/qsqlite.dll` или используйте `windeployqt`.
 
 ### Где хранятся данные
 
@@ -187,7 +293,14 @@ mingw32-make          # Linux/macOS: make; MSVC: nmake
 - Linux: `~/.local/share/LeraRepchenko/BoardGameCatalog/boardgames.db`
 - macOS: `~/Library/Application Support/LeraRepchenko/BoardGameCatalog/boardgames.db`
 
-Рядом создаются `backups/` и файлы экспорта. Для тестового/портативного запуска каталог можно переопределить:
+Рядом создаются:
+
+- `logs/app.log` — журнал приложения;
+- `cache/` — кэш погоды;
+- `backups/` — резервные копии SQLite;
+- файлы экспорта JSON/CSV/XML.
+
+Для тестового/портативного запуска каталог можно переопределить:
 
 ```bash
 set BOARDGAME_DATA_DIR=C:\temp\boardgame-data
@@ -209,9 +322,14 @@ BoardGameCatalog.exe
 | Экспорт JSON | «Файл → Экспорт JSON…» или `Ctrl+E` |
 | Экспорт CSV | «Файл → Экспорт CSV…» |
 | Импорт JSON | «Файл → Импорт JSON…» |
+| Экспорт/импорт XML | «Файл → Экспорт XML…» / «Импорт XML…» |
 | Резервная копия | «Файл → Резервная копия» |
 | SQL-правки | Вкладка «База данных» → «Сохранить правки» / «Отменить правки» |
 | Файлы проекта | Вкладка «Файлы» → «Обновить», «Резервная копия», «Открыть папку» |
+| Погода | Вкладка «Погода» → город → «Узнать погоду» / «Из кэша» |
+| Сетевой обмен | Вкладка «Сеть» → «Запустить» → «Найти соседей» → отправить текст/игру |
+| Свернуть в трей | «Справка → Свернуть в трей» |
+| Сведения о платформе | «Справка → Сведения о платформе» |
 | Настройки/пути | Кнопка «Настройки» |
 | Выход | `Ctrl+Q` или крестик; выход подтверждается |
 
@@ -234,6 +352,24 @@ title;players;time;difficulty;year;rating;description
 - некорректные строки пропускаются, их число показывается в уведомлении.
 
 Готовый пример: [`examples/sample_games.csv`](examples/sample_games.csv).
+
+### Формат XML
+
+```xml
+<games formatVersion="1">
+  <game>
+    <title>Каркассон</title>
+    <players>2</players>
+    <timeMinutes>45</timeMinutes>
+    <difficulty>Лёгкая</difficulty>
+    <year>2000</year>
+    <rating>5</rating>
+    <description>Классическая игра о выкладывании тайлов</description>
+  </game>
+</games>
+```
+
+XML читается потоково; при повреждённом файле выводится сообщение, приложение продолжает работу.
 
 ## Пример работы
 
@@ -301,6 +437,34 @@ title;players;time;difficulty;year;rating;description
 
 После `submitAll()` список и статистика перечитываются; после «Отменить правки» значения возвращаются к данным базы.
 
+### XML
+
+```
+[EXPORT] XML: .../boardgames_export.xml
+[IMPORT] XML: 6 игр
+```
+
+XML использует потоковые `QXmlStreamWriter`/`QXmlStreamReader`, версию формата и пропуск повреждённых записей.
+
+### Погода
+
+```
+[HTTP] GET https://geocoding-api.open-meteo.com/v1/search?...
+[HTTP] GET https://api.open-meteo.com/v1/forecast?...
+[WEATHER] Москва: -3,4 °C, влажность 82%, Слабый снег
+```
+
+На вкладке показывается подсказка: в холод — большая стратегия, в жару — короткие лёгкие игры.
+
+### Сетевой обмен
+
+```
+[START] имя «Настольные игры», порт 45454
+[HELLO] BoardGames (192.168.1.10:45454)
+[SEND] 192.168.1.10:45454 · Игра: Каркассон...
+[ACK] доставлено, код 1a2b3c4d
+```
+
 ### Автосохранение и выход
 
 ```
@@ -316,8 +480,11 @@ title;players;time;difficulty;year;rating;description
 - `QList<Game>` остаётся моделью для списка, но заполняется из `GameRepository`, а не только из формы.
 - `QStringListModel` и `GameDelegate` из ЛР5 сохранены — список по-прежнему строится на Model-View.
 - `MainWindow` получил вкладки, поиск, статистику, фоновый импорт, файловые операции и SQL-модель.
-- `BoardGameCatalog.pro` дополнен модулем `sql` и новыми исходниками.
+- `BoardGameCatalog.pro` дополнен модулями `sql` и `network`, новыми исходниками; добавлен `CMakeLists.txt`.
 - Автосохранение из этапа 1 сохранено как таймер, но фактическое хранение теперь в SQLite: каждая CRUD-операция сразу пишется в базу.
+- Для журнала задан `QT_MESSAGELOGCONTEXT`; `Logger` пишет `logs/app.log` с контекстом.
+- `PlatformServices` добавляет трей и отчёты о платформе, `GameShare` — UDP-обмен, `WeatherClient` — HTTP-погоду.
+- Валидатор названия и `Q_ASSERT_X` в репозитории усиливают проверку данных.
 
 ## Проверка
 
@@ -327,8 +494,9 @@ title;players;time;difficulty;year;rating;description
 - добавление, удаление, очистка и пакетная вставка игр;
 - фильтрация по названию и сложности;
 - импорт CSV в фоновом потоке (включая отмену и завершение);
-- экспорт/импорт JSON, экспорт CSV и `VACUUM INTO` для резервной копии;
+- экспорт/импорт JSON и XML, экспорт CSV и `VACUUM INTO` для резервной копии;
 - сохранение и отмена правок `QSqlTableModel`;
+- разбор погодного JSON, кэш и протокол UDP (обнаружение, сообщение, ACK);
 - корректное завершение фонового потока при выходе.
 
 ## План развития
@@ -338,9 +506,9 @@ title;players;time;difficulty;year;rating;description
 | 1 | Каркас, главное окно, автосохранение — выполнено |
 | 2 | Адаптивный интерфейс, Model-View, делегат — выполнено |
 | 3 | Кастомный виджет (`QPainter`), анимации — выполнено (ЛР6, ЛР8) |
-| 4 | SQLite, JSON/CSV, файловые операции — выполнено (ЛР10, ЛР11) |
-| 5 | Многопоточность — выполнено (ЛР9); HTTP/сеть — в перспективе |
-| 6 | CMake, deploy, итоговая документация — в перспективе |
+| 4 | SQLite, JSON/CSV/XML, файловые операции — выполнено (ЛР10, ЛР11, ЛР14) |
+| 5 | Многопоточность, UDP, HTTP — выполнено (ЛР9, ЛР12, ЛР13) |
+| 6 | CMake, deploy, кроссплатформенность — выполнено (ЛР16, ЛР17) |
 
 ## Ссылка на Git-репозиторий
 
